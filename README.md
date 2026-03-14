@@ -2,68 +2,57 @@
 
 A conversational interface for [Databricks Genie](https://docs.databricks.com/en/genie/index.html) that lets users ask natural language questions about their data and get back SQL queries, results, and explanations in real time.
 
-![React](https://img.shields.io/badge/React-18-blue) ![FastAPI](https://img.shields.io/badge/FastAPI-0.104+-green) ![Databricks](https://img.shields.io/badge/Databricks-App-red)
+![Streamlit](https://img.shields.io/badge/Streamlit-1.44+-red) ![Databricks](https://img.shields.io/badge/Databricks-App-orange)
 
 ## Features
 
-- **Streaming responses** — real-time status updates as Genie processes your question (reading schemas, generating SQL, running queries)
+- **Live status updates** — real-time polling feedback as Genie processes your question (reading schemas, generating SQL, running queries)
 - **SQL display** — collapsible SQL blocks with natural language descriptions
-- **Result tables** — scrollable tables with row counts
+- **Result tables** — interactive dataframes with row counts
 - **Markdown rendering** — rich text formatting in Genie's explanations
-- **Follow-up questions** — suggested questions for deeper exploration
+- **Suggested questions** — clickable pill buttons for deeper exploration
 - **Multi-turn conversations** — context-aware follow-ups within the same conversation
 
 ## Architecture
 
-```
-frontend/          React + TypeScript + Vite
-  src/
-    App.tsx        Main chat UI, SSE consumption
-    components/    MessageBubble, SqlBlock, ResultTable, etc.
-    types.ts       TypeScript interfaces
+A single `app.py` replaces both the React frontend and FastAPI backend:
 
-backend/           FastAPI + Databricks SDK
-  main.py          API routes, static file serving
-  genie_client.py  Genie API wrapper, SSE streaming via polling
-```
-
-The backend polls the Genie API and streams results to the frontend via Server-Sent Events (SSE). The frontend progressively renders SQL, tables, text, and suggestions as they arrive.
+- `st.chat_input` / `st.chat_message` for chat UI
+- `st.status` for live polling updates
+- `st.expander` for collapsible SQL
+- `st.dataframe` for result tables
+- `st.session_state` for conversation history
+- Databricks SDK for Genie API polling (synchronous)
 
 ## Setup
 
 ### Prerequisites
 
 - Python 3.10+
-- Node.js 18+
 - [Databricks CLI](https://docs.databricks.com/en/dev-tools/cli/install.html) authenticated to your workspace
 - A [Genie Space](https://docs.databricks.com/en/genie/index.html) with tables configured
 
 ### Local Development
 
 ```bash
-# Backend
+# Install dependencies
 pip install -r requirements.txt
-cp .env.example .env  # then edit .env with your Genie Space ID
-source .env && export GENIE_SPACE_ID
-uvicorn backend.main:app --reload --port 8000
 
-# Frontend (separate terminal)
-cd frontend
-npm install
-npm run dev
+# Configure
+cp .env.example .env  # edit with your Genie Space ID and optional profile
+
+# Run
+streamlit run app.py
 ```
+
+If you have multiple profiles in `~/.databrickscfg`, set `DATABRICKS_CONFIG_PROFILE` in `.env` to pick the right one.
 
 ### Deploy to Databricks Apps
 
-1. Set your Genie Space ID in `app.yaml` (the `GENIE_SPACE_ID` env var)
-2. Build the frontend and sync to workspace:
+1. Copy `app.yaml.example` to `app.yaml` and set your Genie Space ID
+2. Deploy:
 
 ```bash
-cd frontend && npm run build && cd ..
-databricks workspace import-dir frontend/dist \
-  /Workspace/Users/<you>/genie-chat/frontend/dist --overwrite
-databricks workspace import-dir backend \
-  /Workspace/Users/<you>/genie-chat/backend --overwrite
 databricks apps deploy genie-chat \
   --source-code-path /Workspace/Users/<you>/genie-chat
 ```
@@ -72,9 +61,8 @@ databricks apps deploy genie-chat \
 
 | Variable | Description |
 |----------|-------------|
-| `GENIE_SPACE_ID` | Default Genie Space ID (set in `app.yaml`) |
-
-The Space ID can also be overridden per request via the `space_id` query parameter on the `/api/ask` endpoint.
+| `GENIE_SPACE_ID` | Genie Space ID (required) |
+| `DATABRICKS_CONFIG_PROFILE` | Databricks CLI profile for local dev (optional) |
 
 ## License
 
