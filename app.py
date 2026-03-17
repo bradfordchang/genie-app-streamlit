@@ -50,11 +50,13 @@ def get_client() -> WorkspaceClient:
 
 def poll_genie(client: WorkspaceClient, space_id: str, question: str,
                conversation_id: str | None = None):
-    """Poll Genie API and return structured result dict.
+    """Poll Genie API, streaming each piece to the UI as it arrives.
 
     Returns dict with keys: conversation_id, sql, description, columns, rows,
     row_count, text, suggestions, error.
     """
+    import pandas as pd
+
     result = {
         "conversation_id": None,
         "sql": None,
@@ -67,7 +69,16 @@ def poll_genie(client: WorkspaceClient, space_id: str, question: str,
         "error": None,
     }
 
-    status_container = st.status("Thinking...", expanded=False)
+    # Pre-allocate placeholders so content appears in stable order
+    status_placeholder = st.empty()
+    sql_placeholder = st.empty()
+    description_placeholder = st.empty()
+    table_placeholder = st.empty()
+    row_count_placeholder = st.empty()
+    error_placeholder = st.empty()
+    text_placeholder = st.empty()
+
+    status_placeholder.caption("Thinking...")
 
     try:
         # 1. Start conversation or follow-up
@@ -103,20 +114,24 @@ def poll_genie(client: WorkspaceClient, space_id: str, question: str,
             if status_str != last_status:
                 last_status = status_str
                 label = STATUS_LABELS.get(status_str, status_str)
-                status_container.update(label=label)
+                status_placeholder.caption(f"⏳ {label}")
 
             # Process attachments
             if message.attachments:
                 for attachment in message.attachments:
-                    # SQL query
+                    # SQL query — render immediately when found
                     if attachment.query and result["sql"] is None:
                         sql = attachment.query.query or ""
                         desc = attachment.query.description or ""
                         if sql:
                             result["sql"] = sql
                             result["description"] = desc
+                            with sql_placeholder.expander("SQL Query", expanded=False):
+                                st.code(sql, language="sql")
+                            if desc:
+                                description_placeholder.caption(desc)
 
-                    # Query result data
+                    # Query result data — render table as soon as data is ready
                     att_id = getattr(attachment, "attachment_id", None) or getattr(attachment, "id", None)
                     if attachment.query and att_id and result["columns"] is None:
                         try:
@@ -133,12 +148,20 @@ def poll_genie(client: WorkspaceClient, space_id: str, question: str,
                                 if sr.result and sr.result.data_array:
                                     result["row_count"] = len(sr.result.data_array)
                                     result["rows"] = sr.result.data_array[:MAX_RESULT_ROWS]
+                                if result["columns"] and result["rows"]:
+                                    df = pd.DataFrame(result["rows"], columns=result["columns"])
+                                    table_placeholder.dataframe(df, use_container_width=True)
+                                    if result["row_count"] > MAX_RESULT_ROWS:
+                                        row_count_placeholder.caption(
+                                            f"Showing {MAX_RESULT_ROWS} of {result['row_count']} rows"
+                                        )
                         except Exception:
                             pass
 
-                    # Text attachment
+                    # Text attachment — render immediately
                     if attachment.text and attachment.text.content and result["text"] is None:
                         result["text"] = attachment.text.content
+                        text_placeholder.markdown(result["text"])
 
                     # Suggested questions
                     if hasattr(attachment, "suggested_questions") and attachment.suggested_questions:
@@ -152,19 +175,21 @@ def poll_genie(client: WorkspaceClient, space_id: str, question: str,
                 if status_str == "FAILED":
                     error_msg = message.error if hasattr(message, "error") and message.error else "Query failed"
                     result["error"] = str(error_msg)
-                status_container.update(label=STATUS_LABELS.get(status_str, status_str),
-                                        state="complete" if status_str == "COMPLETED" else "error")
+                    error_placeholder.error(result["error"])
+                status_placeholder.empty()
                 return result
 
             time.sleep(POLL_INTERVAL)
 
         # Timeout
         result["error"] = "Request timed out after 5 minutes"
-        status_container.update(label="Timed out", state="error")
+        status_placeholder.empty()
+        error_placeholder.error(result["error"])
 
     except Exception as e:
         result["error"] = str(e)
-        status_container.update(label="Error", state="error")
+        status_placeholder.empty()
+        error_placeholder.error(result["error"])
 
     return result
 
@@ -255,8 +280,6 @@ if question:
         # Update conversation ID for follow-ups
         if result.get("conversation_id"):
             st.session_state.conversation_id = result["conversation_id"]
-
-        render_result(result)
 
     st.session_state.messages.append({"role": "assistant", "content": result})
     st.rerun()
